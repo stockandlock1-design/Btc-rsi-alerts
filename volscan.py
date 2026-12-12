@@ -1,4 +1,4 @@
-import os, json, time, datetime
+import os, time, datetime
 import pandas as pd
 import requests
 import yfinance as yf
@@ -56,6 +56,21 @@ def send(msg):
     print("Message:", msg)
 
 
+def session_volume(sym):
+    """Daily volume from 4:00 AM to 4:00 PM Eastern only. Returns a Series indexed by date."""
+    m = yf.download(sym, period="30d", interval="15m", prepost=True, progress=False)
+    if m is None or m.empty:
+        return None
+    if isinstance(m.columns, pd.MultiIndex):
+        m.columns = m.columns.get_level_values(0)
+    m.index = m.index.tz_convert("America/New_York")
+    m = m.between_time("04:00", "15:59")
+    if m.empty:
+        return None
+    v = m["Volume"].groupby(m.index.date).sum()
+    return v
+
+
 def scan():
     syms = watchlist()
     hits = []
@@ -68,10 +83,7 @@ def scan():
                 if len(d) < 25:
                     continue
                 last, prev = d.iloc[-1], d.iloc[-2]
-                if last["Close"] >= MAX_PRICE or last["Volume"] < MIN_VOL:
-                    continue
-                rvol = last["Volume"] / d["Volume"].iloc[-21:-1].mean()
-                if rvol < MIN_RVOL:
+                if last["Close"] >= MAX_PRICE:
                     continue
                 chg = (last["Close"] / prev["Close"] - 1) * 100
                 gap = (last["Open"] / prev["Close"] - 1) * 100
@@ -79,13 +91,32 @@ def scan():
                 r = rsi(d["Close"]).iloc[-1]
                 if not (CHG_MIN <= chg <= CHG_MAX) or gap > GAP_MAX or high > HIGH_MAX or r >= RSI_MAX:
                     continue
-                hits.append((s, rvol, chg, r, last["Close"]))
+                hits.append((s, chg, r, last["Close"]))
             except Exception as e:
                 print(f"Skip {s}: {e}")
-    hits.sort(key=lambda x: x[1], reverse=True)
-    print(f"{len(hits)} passed price and volume filters")
-    final = []
+    print(f"{len(hits)} passed price, change, gap and RSI filters")
+
+    vol_hits = []
     for h in hits:
+        try:
+            v = session_volume(h[0])
+            if v is None or len(v) < 6:
+                continue
+            today_vol = v.iloc[-1]
+            avg_vol = v.iloc[-21:-1].mean()
+            if today_vol < MIN_VOL or avg_vol <= 0:
+                continue
+            rvol = today_vol / avg_vol
+            if rvol < MIN_RVOL:
+                continue
+            vol_hits.append((h[0], rvol, h[1], h[2], h[3], today_vol))
+        except Exception as e:
+            print(f"Skip {h[0]}: {e}")
+    vol_hits.sort(key=lambda x: x[1], reverse=True)
+    print(f"{len(vol_hits)} passed session volume filter")
+
+    final = []
+    for h in vol_hits:
         try:
             info = yf.Ticker(h[0]).info
             cap = info.get("marketCap") or 0
@@ -103,8 +134,8 @@ def scan():
     if not final:
         send("Volume scan: nothing stood out this run.")
         return
-    for s, rvol, chg, r, close, cap in final:
-        send(f"{s}: {rvol:.1f}x volume, {chg:+.1f}% today, RSI {r:.0f}, close ${close:.2f}, cap ${cap/1e6:.0f}M, no news in 24h")
+    for s, rvol, chg, r, close, vol, cap in final:
+        send(f"{s}: {rvol:.1f}x volume (pre-market to close), {vol/1e6:.2f}M shares, {chg:+.1f}% today, RSI {r:.0f}, close ${close:.2f}, cap ${cap/1e6:.0f}M, no news in 24h")
 
 
 if __name__ == "__main__":
