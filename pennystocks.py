@@ -71,6 +71,4 @@ if __name__ == "__main__":
     symbols = load_watchlist(GAINERS_FILE)
     print(f"Watching {len(symbols)} tickers")
     state = load_state()
-    while True:
-        scan(symbols, state)
-        time.sleep(CHECK_EVERY_SECONDS)
+    scan(symbols, state)
