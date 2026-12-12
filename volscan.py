@@ -51,7 +51,9 @@ def has_recent_news(sym):
 
 def send(msg):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
-    requests.post(url, data={"chat_id": CHAT_ID, "text": msg}, timeout=15)
+    r = requests.post(url, data={"chat_id": CHAT_ID, "text": msg}, timeout=15)
+    print("Telegram:", r.status_code, r.text[:200])
+    print("Message:", msg)
 
 
 def scan():
