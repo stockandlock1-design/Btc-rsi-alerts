@@ -5,7 +5,7 @@ import requests
 LOUD_UNDER = 10_000_000
 ALERT_UNDER = 50_000_000
 STATE_FILE = "spac_state.json"
-UA = {"User-Agent": "SpacScanner stockandlock1@users.noreply.github.com",
+UA = {"User-Agent": "SpacScanner xenonmars@gmail.com",
       "Accept-Encoding": "gzip, deflate"}
 ET = ZoneInfo("America/New_York")
 
