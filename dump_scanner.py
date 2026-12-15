@@ -177,27 +177,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-File 2: the schedule
-Click Add file, then Create new file. In the name box type exactly .github/workflows/dump_scanner.yml with no slash at the start. Paste this:
-
-name: Dump Reversal Scanner
-
-on:
-  workflow_dispatch:
-  schedule:
-    - cron: "30 21 * * 1-5"
-
-jobs:
-  scan:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-      - run: pip install yfinance pandas requests
-      - run: python dump_scanner.py
-        env:
-          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
