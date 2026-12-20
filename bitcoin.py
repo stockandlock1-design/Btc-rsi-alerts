@@ -72,14 +72,13 @@ def ladder(zones, anchor, above, count):
     else:
         pool = sorted((z for z in zones if z["price"] < anchor * 0.999), key=lambda z: -z["price"])
     out = []
-    for z in pool:
-        if out and abs(z["price"] - out[-1]["price"]) / out[-1]["price"] * 100 < MIN_SPACING_PCT:
-            if z["touches"] > out[-1]["touches"]:
-                out[-1] = z
+    for z in sorted(pool, key=lambda z: (-z["touches"], abs(z["price"] - anchor))):
+        if any(abs(z["price"] - o["price"]) / o["price"] * 100 < MIN_SPACING_PCT for o in out):
             continue
         out.append(z)
         if len(out) == count:
             break
+    out.sort(key=lambda z: z["price"], reverse=not above)
     return out
 
 
