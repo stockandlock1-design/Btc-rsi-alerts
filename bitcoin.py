@@ -10,10 +10,10 @@ PAIR = "XBTUSD"
 RSI_LOW = 30
 RSI_HIGH = 70
 LOOKBACK_DAYS = 90      # daily candles used to find levels
-SWING_WINDOW = 2        # a wick counts if it is the extreme of this many candles each side
-CLUSTER_PCT = 1.2       # a zone spans at most this % from its lowest wick; wicks inside it are averaged
-MIN_SPACING_PCT = 1.5   # zones shown must be at least this % apart
-LEVELS_SHOWN = 3        # how many zones to show above and below price
+SWING_WINDOW = 3        # a swing high or low must be the extreme of this many candles each side
+CLUSTER_PCT = 0.8       # swing points within this % of each other merge into one zone
+MIN_SPACING_PCT = 1.0   # levels shown must be at least this % apart
+FAR_LEVEL_PCT = 3.0     # a second level must be at least this % beyond the first
 OPEN_AIR_PCT = 4.0      # if the next level is this % or more away, call it open air
 
 
@@ -56,30 +56,45 @@ def swing_levels(df):
     pts.sort()
     zones = []
     for p in pts:
-        # a zone starts at its lowest wick and can only grow CLUSTER_PCT upward from there
-        if zones and (p - zones[-1]["prices"][0]) / zones[-1]["prices"][0] * 100 <= CLUSTER_PCT:
+        if zones and (p - zones[-1]["top"]) / zones[-1]["top"] * 100 <= CLUSTER_PCT:
             zones[-1]["prices"].append(p)
+            zones[-1]["top"] = p
         else:
-            zones.append({"prices": [p]})
+            zones.append({"prices": [p], "top": p})
     return [{"price": sum(z["prices"]) / len(z["prices"]), "touches": len(z["prices"])} for z in zones]
 
 
 def ladder(zones, anchor, above, count):
-    """The nearest zones above or below the anchor, at least MIN_SPACING_PCT apart.
-    When two zones are close together, the one hit more often is kept."""
+    """Nearest level, then the next level that has at least 2 touches and sits well beyond it."""
     if above:
         pool = sorted((z for z in zones if z["price"] > anchor * 1.001), key=lambda z: z["price"])
     else:
         pool = sorted((z for z in zones if z["price"] < anchor * 0.999), key=lambda z: -z["price"])
-    out = []
-    for z in sorted(pool, key=lambda z: (-z["touches"], abs(z["price"] - anchor))):
-        if any(abs(z["price"] - o["price"]) / o["price"] * 100 < MIN_SPACING_PCT for o in out):
+    spaced_pool = []
+    for z in pool:
+        if spaced_pool and abs(z["price"] - spaced_pool[-1]["price"]) / spaced_pool[-1]["price"] * 100 < MIN_SPACING_PCT:
+            if z["touches"] > spaced_pool[-1]["touches"]:
+                spaced_pool[-1] = z
             continue
-        out.append(z)
-        if len(out) == count:
+        spaced_pool.append(z)
+    if not spaced_pool:
+        return []
+    out = [spaced_pool[0]]
+    for z in spaced_pool[1:]:
+        if len(out) >= count:
             break
-    out.sort(key=lambda z: z["price"], reverse=not above)
-    return out
+        far_enough = abs(z["price"] - out[-1]["price"]) / out[-1]["price"] * 100 >= FAR_LEVEL_PCT
+        if z["touches"] >= 2 and far_enough:
+            out.append(z)
+    if len(out) < count:
+        for z in spaced_pool[1:]:
+            if z not in out and len(out) < count:
+                out.append(z)
+    if above:
+        out.sort(key=lambda z: z["price"])
+    else:
+        out.sort(key=lambda z: -z["price"])
+    return out[:count]
 
 
 def money(x):
@@ -91,8 +106,8 @@ def lv(z):
 
 
 def build_plan(price, prev_close, zones):
-    sup = ladder(zones, price, False, LEVELS_SHOWN)
-    res = ladder(zones, price, True, LEVELS_SHOWN)
+    sup = ladder(zones, price, False, 2)
+    res = ladder(zones, price, True, 2)
     lines = ["BITCOIN LEVELS TO WATCH", "Price: " + money(price) + "   Yesterday close: " + money(prev_close), ""]
     held = [z for z in zones if z["price"] < prev_close and abs(z["price"] - prev_close) / prev_close * 100 <= 2.0]
     lost = [z for z in zones if z["price"] > prev_close and abs(z["price"] - prev_close) / prev_close * 100 <= 2.0]
@@ -103,28 +118,37 @@ def build_plan(price, prev_close, zones):
         best = max(lost, key=lambda z: z["touches"])
         lines.append("Yesterday closed below " + money(best["price"]) + ". Needs a reclaim.")
     else:
-        lines.append("Yesterday closed in open space, no major zone within 2 percent.")
+        lines.append("Yesterday closed in open space, no major level within 2 percent.")
     lines.append("")
-    lines.append("IF IT BREAKS OUT (targets)")
+    for i, z in enumerate(res[:2], 1):
+        lines.append("Resistance " + str(i) + ": " + lv(z))
+    if not res:
+        lines.append("Resistance: none found above (price at highs)")
+    for i, z in enumerate(sup[:2], 1):
+        lines.append("Support " + str(i) + ": " + lv(z))
+    if not sup:
+        lines.append("Support: none found below")
+    lines.append("")
     if res:
-        prev_price = res[0]["price"]
-        for i, z in enumerate(res, 1):
-            note = ""
-            if i > 1:
-                gap = (z["price"] - prev_price) / prev_price * 100
-                if gap >= OPEN_AIR_PCT:
-                    note = "  open air"
-            lines.append("R" + str(i) + ": " + lv(z) + note)
-            prev_price = z["price"]
-    else:
-        lines.append("none found above (price at highs)")
-    lines.append("")
-    lines.append("IF IT BREAKS DOWN (floors)")
+        top = res[0]
+        nxt = res[1] if len(res) > 1 else None
+        line = "If " + money(top["price"]) + " breaks: "
+        if nxt:
+            gap = (nxt["price"] - top["price"]) / top["price"] * 100
+            if gap >= OPEN_AIR_PCT:
+                line += "open air up to " + money(nxt["price"]) + " (" + str(round(gap)) + "% of room)."
+            else:
+                line += "next stop " + money(nxt["price"]) + "."
+        else:
+            line += "no known resistance above."
+        lines.append(line)
     if sup:
-        for i, z in enumerate(sup, 1):
-            lines.append("S" + str(i) + ": " + lv(z))
-    else:
-        lines.append("none found below")
+        line = "If " + money(sup[0]["price"]) + " fails: "
+        if len(sup) > 1:
+            line += "next floor " + money(sup[1]["price"]) + "."
+        else:
+            line += "no known floor below."
+        lines.append(line)
     return lines
 
 
@@ -139,7 +163,6 @@ print("BTC", money(price), "RSI 15m", round(rsi_15, 1), "RSI daily", round(rsi_d
 if MODE == "morning":
     lines = build_plan(price, prev_close, zones)
     lines.append("")
-    lines.append("(Nx = how many wicks formed that zone)")
     lines.append("RSI 15m: " + str(round(rsi_15, 1)) + "   RSI daily: " + str(round(rsi_daily, 1)))
     send_telegram("\n".join(lines))
 else:
