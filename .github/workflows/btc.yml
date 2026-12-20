@@ -1,10 +1,17 @@
-name: BTC RSI check
+name: Bitcoin Levels and RSI
+
 on:
-  schedule:
-    - cron: "*/15 * * * *"
   workflow_dispatch:
+    inputs:
+      mode:
+        description: "morning or alerts"
+        default: "morning"
+  schedule:
+    - cron: "0 0 * * *"
+    - cron: "*/15 * * * *"
+
 jobs:
-  check:
+  run:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -16,3 +23,4 @@ jobs:
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          MODE: ${{ (github.event.schedule == '0 0 * * *' || github.event.inputs.mode == 'morning') && 'morning' || 'alerts' }}
